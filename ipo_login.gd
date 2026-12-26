@@ -4,16 +4,56 @@ signal challenge(url: String, code: String)
 signal authenticated(player_id: String, access_token: String, expires_in: int)
 signal failed(reason: String)
 
+signal dismissed
+
+const APPLE_LIBRARY := "res://addons/ipo/apple/macos/ipo.gdextension"
 var _attempt := 0
+var _code := ""
+var _view := ""
+var _hosted_forms := false
+
+func _exit_tree() -> void:
+	cancel()
+
+func _process(_delta: float) -> void:
+	if not _view.is_empty() and OS.get_environment("IPO_VIEW_REQUEST") != _view:
+		cancel()
+		dismissed.emit()
+
+func _close_view() -> void:
+	if not _view.is_empty() and OS.get_environment("IPO_VIEW_REQUEST") == _view:
+		OS.unset_environment("IPO_VIEW_REQUEST")
+	_view = ""
+	_code = ""
+	set_process(false)
+
+func open_in_app(register := false) -> bool:
+	if _code.is_empty() or not _view.is_empty() or DisplayServer.get_name() == "headless":
+		return false
+	if OS.get_name() == "macOS" and not GDExtensionManager.is_extension_loaded(APPLE_LIBRARY):
+		if not FileAccess.file_exists(APPLE_LIBRARY) or GDExtensionManager.load_extension(APPLE_LIBRARY) != GDExtensionManager.LOAD_STATUS_OK:
+			return false
+	if not OS.get_name() in ["macOS", "iOS"] or OS.get_environment("IPO_VIEW_AVAILABLE") != "1":
+		return false
+	var mode := "register" if register else ("login" if _hosted_forms else "device")
+	_view = mode + ":" + _code
+	OS.set_environment("IPO_VIEW_REQUEST", _view)
+	set_process(true)
+	return true
 
 func cancel() -> void:
 	_attempt += 1
+	_close_view()
+
+func _finish_error(reason: String) -> void:
+	_close_view()
+	failed.emit(reason)
 
 func login(client_id: String, origin := "https://indieplayerone.com") -> void:
 	cancel()
 	var attempt := _attempt
 	if client_id.is_empty() or not (origin.begins_with("https://") or origin.begins_with("http://localhost:") or origin.begins_with("http://127.0.0.1:")):
-		failed.emit("invalid_configuration")
+		_finish_error("invalid_configuration")
 		return
 	var base := origin + "/oidc/"
 	var device := await _request(base + "device/auth", {"client_id": client_id, "scope": "openid"})
@@ -21,17 +61,20 @@ func login(client_id: String, origin := "https://indieplayerone.com") -> void:
 		return
 	var url := str(device.get("verification_uri_complete", ""))
 	if not url.begins_with(base) or not device.has("user_code") or not device.has("device_code"):
-		failed.emit(device.get("error", "invalid_response"))
+		_finish_error(device.get("error", "invalid_response"))
 		return
 	var deadline := Time.get_ticks_msec() + int(device.get("expires_in", 0)) * 1000
 	var interval := maxi(1, int(device.get("interval", 5)))
+	if origin == "https://indieplayerone.com" and url == base + "device?user_code=" + str(device.user_code):
+		_code = str(device.user_code)
+		_hosted_forms = device.get("ipo_player_forms", false) == true
 	challenge.emit(url, device.user_code)
 	while attempt == _attempt:
 		await get_tree().create_timer(interval, true, false, true).timeout
 		if attempt != _attempt:
 			return
 		if Time.get_ticks_msec() >= deadline:
-			failed.emit("expired_token")
+			_finish_error("expired_token")
 			return
 		var token := await _request(base + "token", {
 			"client_id": client_id, "device_code": device.device_code,
@@ -46,14 +89,19 @@ func login(client_id: String, origin := "https://indieplayerone.com") -> void:
 				interval += 5
 				continue
 		if not token.has("access_token"):
-			failed.emit(token.get("error", "invalid_response"))
+			_finish_error(token.get("error", "invalid_response"))
 			return
 		var me := await _request(base + "me", {}, token.access_token)
 		if attempt != _attempt:
 			return
 		if not me.has("sub"):
-			failed.emit(me.get("error", "invalid_response"))
+			_finish_error(me.get("error", "invalid_response"))
 			return
+		if not _view.is_empty() and OS.get_environment("IPO_VIEW_REQUEST") != _view:
+			cancel()
+			dismissed.emit()
+			return
+		_close_view()
 		authenticated.emit(me.sub, token.access_token, int(token.get("expires_in", 0)))
 		return
 

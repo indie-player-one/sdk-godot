@@ -1,7 +1,12 @@
 # Indie Player One for Godot 4
 
-Sign players in through the system browser using the device authorization
-flow. No redirect URL, local HTTP server or game server key is required.
+Use the eight-character game ID as the Prod client ID. Use the separate
+Dev client ID for testing. Keep both as strings to preserve leading zeroes.
+If you previously configured UUID client IDs, copy the new values from the
+dashboard and update your server's client ID checks as well.
+
+Show the IPO-hosted player forms inside your Apple game using the device
+authorization flow. Other targets use a browser opened by the player. No redirect URL, local HTTP server or game server key is required.
 Download [ipo_login.gd](https://github.com/indie-player-one/sdk-godot/blob/main/ipo_login.gd) using GitHub’s Download raw file button. Copy it to
 res://addons/ipo/ipo_login.gd and check that it starts with "extends Node".
 Tested with Godot 4.8.
@@ -14,13 +19,25 @@ calls. Reuse the account menu and translation system. Preserve guest access,
 sign-out, existing providers and local saves. Keep public configuration
 separate from the short-lived player session.
 
+## Install the optional in-game Apple view
+
+Copy the [apple directory](https://github.com/indie-player-one/sdk-godot/tree/main/apple) to `res://addons/ipo/apple`, including the hidden `.gdignore` in `macos`. Build the adapter from source.
+
+- macOS editor and local play: run `addons/ipo/apple/build-macos.sh` with Xcode installed. Set GODOT to the absolute editor executable if it lives outside /Applications/Godot.app. The script generates the matching extension header and builds a universal library. The adapter loads on demand from the project directory. For a packaged macOS app arrange for both the extension descriptor and signed library to be included and reachable at that path. Test the signed bundle separately.
+- iOS: add [ipo_webview.mm](https://github.com/indie-player-one/sdk-godot/blob/main/apple/ipo_webview.mm) once to the generated Xcode app target as Objective-C++ with ARC, link WebKit.framework and repeat after each export. Test on a real device.
+- Web and unsupported targets: offer the verification URL on an explicit click. IPO disallows framing. Never disable those protections or collect passwords in game controls.
+
+The Apple adapter uses a fresh nonpersistent WKWebView restricted to the IPO HTTPS origin. It displays the public user code. The player verifies that code and approves the connection on IPO. The SDK polls the token endpoint independently. Closing the view cancels polling. Only one interactive flow may be active per process. The adapter is restricted to https://indieplayerone.com. A custom origin uses the browser.
+
+New players enter the six-character email code (`XXX-XXX`, uppercase letters and digits excluding `O` and `0`) on the hosted IPO form in the same game session. It expires after five minutes. Resending invalidates the previous code. Existing players sign in with their password. Email verification automatically continues to game approval, where the player compares the separate device code. Never collect either credentials or the email code in Godot. If the device session expires, restart in the game. Deploy the hosted pages and API together before distributing registration support. Older servers can still use their original device confirmation page for sign-in.
+
 ## Connect the account menu
 
 Copy both public client IDs and the IPO origin from the prompt. Omit the
 trailing slash. Set the custom feature ipo_prod only on production export
 presets. Editor runs, debug builds and tests should use Dev.
 
-This example expects a Control with uniquely named nodes %Login, %Status,
+This example expects a Control with uniquely named nodes %Login, %Register, %Status,
 %Browser and %Cancel. Adapt the names to your UI. Merge the code into
 existing lifecycle methods to avoid duplicate definitions.
 
@@ -30,25 +47,33 @@ const PROD := "<Prod client ID>"
 const ORIGIN := "https://indieplayerone.com"
 var ipo := preload("res://addons/ipo/ipo_login.gd").new()
 var verification_url := ""
+var registering := false
 
 func _ready() -> void:
     add_child(ipo)
     %Browser.hide()
     %Login.pressed.connect(_start_ipo)
+    %Register.pressed.connect(_start_ipo.bind(true))
+    ipo.dismissed.connect(_cancel_ipo)
     %Cancel.pressed.connect(_cancel_ipo)
     %Browser.pressed.connect(func(): OS.shell_open(verification_url))
     ipo.challenge.connect(_show_code)
     ipo.authenticated.connect(_signed_in)
     ipo.failed.connect(_failed)
 
-func _start_ipo() -> void:
+func _start_ipo(register := false) -> void:
+    registering = register
+    %Register.disabled = true
     %Login.disabled = true
     %Status.text = tr("Signing in …")
-    var prod := OS.has_feature("ipo_prod") and not OS.is_debug_build()
+    var prod := OS.has_feature("ipo_prod") and not OS.is_debug_build() and not OS.has_feature("editor")
     ipo.login(PROD if prod else DEV, ORIGIN)
 
 func _show_code(url: String, code: String) -> void:
-    verification_url = url
+    if ipo.open_in_app(registering):
+        %Status.text = tr("Comparison code: %s") % code
+        return
+    verification_url = ORIGIN + "/player/register#ipo-device=" + code.uri_encode() if registering else url
     %Status.text = tr("Compare this code in the browser: %s") % code
     %Browser.show()
 
@@ -56,6 +81,7 @@ func _cancel_ipo() -> void:
     ipo.cancel()
     verification_url = ""
     %Browser.hide()
+    %Register.disabled = false
     %Login.disabled = false
     %Status.text = ""
 
@@ -69,7 +95,7 @@ func _signed_in(player_id: String, access_token: String, expires_in: int) -> voi
     # Call the existing session service here. See server verification below.
 ```
 
-Open the browser on a user click, especially in web exports. Keep the
+Open the browser fallback on a user click, especially in web exports. Keep the
 comparison code visible until the player approves. Test returning from the
 browser on real web and iOS targets. The SDK polls automatically and handles
 slow_down, expiration and cancellation. Call _cancel_ipo() when hiding the
@@ -123,3 +149,27 @@ It does not refresh tokens automatically or request access to cloud saves.
 4. For invalid_client, check the origin, client ID, environment and publication
    status. For network errors, test from the target device. On a phone,
    localhost refers to the phone itself.
+
+## Sync game statistics
+
+Use **Game data → Connect game data** in the developer dashboard to copy
+the integration prompt. Use the verified player ID from the server identity
+check above. The game server sends a complete JSON object (up to 128 KB)
+to `POST /api/v1/players/{playerId}/stats` with `Content-Type: application/json`
+and `Authorization: Bearer <game_server_key>`. Never ship this secret in
+the game. Dev and Prod share field definitions but store separate samples.
+
+Send the first snapshot after authenticated progress loads, then consider
+level completion, match results, checkpoints, manual saves or returning
+to the menu. Check for changes every five minutes during longer sessions.
+Skip unchanged data. Frequent autosaves, frames, ticks, damage, pickups and
+individual kills should only update local state. Coalesce changes into the
+latest pending snapshot. Allow one upload at a time per player and wait
+at least 60 seconds between attempts. The API rejects uploads less than
+30 seconds apart with HTTP 429. Honor Retry-After and back off on temporary
+failures. Never block local saves or replay another player's pending data.
+
+Use stable keys and scalar values such as `{"level":12,"coins":420}`.
+Do not send personal text, credentials or full saves. Configure detected
+fields in the dashboard. Enable history for trends and gains. Without it,
+only the latest value is kept as new snapshots arrive.

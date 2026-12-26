@@ -1,2 +1,3 @@
 .godot/
 *.uid
+apple/macos/libipo.dylib
