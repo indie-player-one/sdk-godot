@@ -144,18 +144,52 @@ func refresh(client_id: String, credential: String, origin := "https://indieplay
 		return {"error": "invalid_response"}
 	return result
 
+## Tournament only. Requires the bound player’s IPO access token.
+func trophy_board(client_id: String, access_token: String, origin := "https://indieplayerone.com", include_guests := false) -> Dictionary:
+	if client_id.length() != 8 or not client_id.is_valid_hex_number(false) or not (origin.begins_with("https://") or origin.begins_with("http://localhost:") or origin.begins_with("http://127.0.0.1:")):
+		return {"error": "invalid_configuration"}
+	if access_token.strip_edges().is_empty():
+		return {"error": "login_required"}
+	var url := origin + "/api/v1/player/" + client_id + "/leaderboards/trophies"
+	if include_guests:
+		url += "?includeGuests=true"
+	var board := await _http_request(url, {}, access_token, true)
+	if board.has("error"):
+		return board
+	if not board.get("rows") is Array or board.rows.size() > 100 or not board.has("own"):
+		return {"error": "invalid_response"}
+	for row in board.rows:
+		if not _valid_entry(row) or row.rank > 100:
+			return {"error": "invalid_response"}
+	if board.own != null and not _valid_entry(board.own):
+		return {"error": "invalid_response"}
+	return board
+
+static func _valid_entry(row: Variant) -> bool:
+	if not row is Dictionary or not row.get("name") is String or row.name.length() > 32:
+		return false
+	for key in ["rank", "score"]:
+		if typeof(row.get(key)) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(row[key]) or row[key] < 0 or row[key] > 9007199254740991 or row[key] != floor(row[key]):
+			return false
+	return row.rank >= 1
+
 func _request(url: String, fields: Dictionary, bearer := "") -> Dictionary:
+	return await _http_request(url, fields, bearer, false)
+
+func _http_request(url: String, fields: Dictionary, bearer: String, board: bool) -> Dictionary:
 	var http := HTTPRequest.new()
 	http.timeout = 15
+	if board:
+		http.body_size_limit = 32768
 	http.max_redirects = 0
 	http.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(http)
 	var headers := PackedStringArray()
 	var method := HTTPClient.METHOD_GET
-	if bearer.is_empty():
+	if bearer.is_empty() and not board:
 		method = HTTPClient.METHOD_POST
 		headers.append("Content-Type: application/x-www-form-urlencoded")
-	else:
+	elif not bearer.is_empty():
 		headers.append("Authorization: Bearer " + bearer)
 	var body := HTTPClient.new().query_string_from_dict(fields)
 	if not bearer.is_empty() and not fields.is_empty():
@@ -171,7 +205,9 @@ func _request(url: String, fields: Dictionary, bearer := "") -> Dictionary:
 	if response[0] != HTTPRequest.RESULT_SUCCESS:
 		return {"error": "network_error"}
 	var json := JSON.new()
-	if json.parse(response[3].get_string_from_utf8()) != OK or not json.data is Dictionary:
+	if json.parse(response[3].get_string_from_utf8()) != OK:
+		return {"error": "invalid_response"}
+	if not json.data is Dictionary:
 		return {"error": "invalid_response"}
 	if response[1] != 200 and not json.data.has("error"):
 		return {"error": "http_error"}

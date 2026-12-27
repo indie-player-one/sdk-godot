@@ -247,3 +247,34 @@ sync, call `await sdk.merge_guest(anonymous_id, access_token, origin)` on a
 persistent SDK node. Only clear the saved ID after `result.get("ok", false)`
 and a second check that the same profile and account are still active.
 Use just one merge path. Never send local profile IDs to IPO.
+
+## Dust Punk Tournament trophy leaderboard
+
+Use the [Godot SDK](https://github.com/indie-player-one/sdk-godot/blob/main/ipo_login.gd)
+on a persistent node. Use Dev `2062c1b2` for testing and Prod `14517318`
+for releases. In IPO, set `trophies` to visible, shared and ranked descending.
+
+```gdscript
+func load_board(sdk: Node, client_id: String, access_token: String, include_guests := false) -> void:
+    var board: Dictionary = await sdk.trophy_board(client_id, access_token, "https://indieplayerone.com", include_guests)
+    if board.has("error"):
+        show_board_error()
+        return
+    render_board(board.rows, board.own)
+```
+
+Implement the two UI callbacks in your game. Use the current IPO player access
+token for the selected profile. Discard responses
+after logout or profile changes. Never ship a server key.
+
+Render up to 100 `rows` in order with `rank`, `name` (pilot alias) and `score`.
+Highlight rows where `mine` is true. Pin `own` below the list even when the
+player is outside the top 100. Hide the footer when `own` is null (no qualifying snapshot). IPO uses the latest linked snapshot with current
+consent. Equal scores share a rank, so never use the list index as rank.
+
+
+Set `include_guests` to `true` to send `?includeGuests=true` on the player
+endpoint. This includes unmerged guests in both the top 100 and the rank
+calculation. The default is `false` (linked accounts only).
+Only request and display the board after sign-in. Clear it on logout.
+`own.position` is the one-based list position, even when scores tie.
