@@ -7,6 +7,8 @@ signal failed(reason: String)
 signal dismissed
 
 const APPLE_LIBRARY := "res://addons/ipo/apple/macos/ipo.gdextension"
+var username := ""
+var display_name := ""
 var _attempt := 0
 var _code := ""
 var _view := ""
@@ -51,6 +53,8 @@ func _finish_error(reason: String) -> void:
 
 func login(client_id: String, origin := "https://indieplayerone.com") -> void:
 	cancel()
+	username = ""
+	display_name = ""
 	var attempt := _attempt
 	if client_id.is_empty() or not (origin.begins_with("https://") or origin.begins_with("http://localhost:") or origin.begins_with("http://127.0.0.1:")):
 		_finish_error("invalid_configuration")
@@ -102,6 +106,8 @@ func login(client_id: String, origin := "https://indieplayerone.com") -> void:
 			dismissed.emit()
 			return
 		_close_view()
+		username = me.get("username", "")
+		display_name = me.get("displayName", "")
 		authenticated.emit(me.sub, token.access_token, int(token.get("expires_in", 0)))
 		return
 
