@@ -47,7 +47,7 @@
     NSString *path = registration ? @"/player/register#ipo-device=" :
         ([parts.firstObject isEqual:@"login"] ? @"/player#ipo-device=" : @"/oidc/device?user_code=");
     NSURL *url = [NSURL URLWithString:[[@"https://indieplayerone.com" stringByAppendingString:path] stringByAppendingString:code]];
-    NSString *title = [@"indieplayerone.com   ·   " stringByAppendingString:code];
+    NSString *title = @"indieplayerone.com";
 #if TARGET_OS_OSX
     NSWindow *window = NSApp.keyWindow ?: NSApp.mainWindow;
     NSView *host = window.contentView;

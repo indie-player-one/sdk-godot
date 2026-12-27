@@ -53,11 +53,14 @@ func _finish_error(reason: String) -> void:
 	_close_view()
 	failed.emit(reason)
 
-func login(client_id: String, origin := "https://indieplayerone.com", stats := false) -> void:
+func login(client_id: String, origin := "https://indieplayerone.com", stats := false, anonymous_id := "") -> void:
 	cancel()
 	username = ""
 	display_name = ""
 	var attempt := _attempt
+	if not anonymous_id.is_empty() and (not stats or anonymous_id.length() != 64 or not anonymous_id.is_valid_hex_number(false) or anonymous_id != anonymous_id.to_lower()):
+		_finish_error("invalid_configuration")
+		return
 	if client_id.is_empty() or not (origin.begins_with("https://") or origin.begins_with("http://localhost:") or origin.begins_with("http://127.0.0.1:")):
 		_finish_error("invalid_configuration")
 		return
@@ -108,12 +111,25 @@ func login(client_id: String, origin := "https://indieplayerone.com", stats := f
 			dismissed.emit()
 			return
 		_close_view()
+		if not anonymous_id.is_empty():
+			var merged := await merge_guest(anonymous_id, token.access_token, origin)
+			if attempt != _attempt:
+				return
+			if merged.get("ok", false) != true:
+				_finish_error("guest_merge_failed")
+				return
 		username = me.get("username", "")
 		display_name = me.get("displayName", "")
 		refresh_token = str(token.get("refresh_token", ""))
 		authenticated.emit(me.sub, token.access_token, int(token.get("expires_in", 0)))
 		refresh_token = ""
 		return
+
+## For games that must verify a local profile binding after authentication.
+func merge_guest(anonymous_id: String, access_token: String, origin := "https://indieplayerone.com") -> Dictionary:
+	if anonymous_id.is_empty() or access_token.is_empty() or not (origin.begins_with("https://") or origin.begins_with("http://localhost:") or origin.begins_with("http://127.0.0.1:")):
+		return {"error": "invalid_configuration"}
+	return await _request(origin + "/api/v1/stats/merge", {"anonymousId": anonymous_id}, access_token)
 
 ## Consume a rotating credential only at the original trusted issuer.
 func refresh(client_id: String, credential: String, origin := "https://indieplayerone.com") -> Dictionary:
@@ -141,7 +157,12 @@ func _request(url: String, fields: Dictionary, bearer := "") -> Dictionary:
 		headers.append("Content-Type: application/x-www-form-urlencoded")
 	else:
 		headers.append("Authorization: Bearer " + bearer)
-	var status := http.request(url, headers, method, HTTPClient.new().query_string_from_dict(fields))
+	var body := HTTPClient.new().query_string_from_dict(fields)
+	if not bearer.is_empty() and not fields.is_empty():
+		method = HTTPClient.METHOD_POST
+		headers.append("Content-Type: application/json")
+		body = JSON.stringify(fields)
+	var status := http.request(url, headers, method, body)
 	if status != OK:
 		http.queue_free()
 		return {"error": "network_error"}
@@ -155,3 +176,7 @@ func _request(url: String, fields: Dictionary, bearer := "") -> Dictionary:
 	if response[1] != 200 and not json.data.has("error"):
 		return {"error": "http_error"}
 	return json.data
+
+## Generate once per consenting guest installation and client ID.
+static func create_anonymous_id() -> String:
+	return Crypto.new().generate_random_bytes(32).hex_encode()

@@ -27,9 +27,9 @@ Copy the [apple directory](https://github.com/indie-player-one/sdk-godot/tree/ma
 - iOS: add [ipo_webview.mm](https://github.com/indie-player-one/sdk-godot/blob/main/apple/ipo_webview.mm) once to the generated Xcode app target as Objective-C++ with ARC, link WebKit.framework and repeat after each export. Test on a real device.
 - Web and unsupported targets: offer the verification URL on an explicit click. IPO disallows framing. Never disable those protections or collect passwords in game controls.
 
-The Apple adapter uses a fresh nonpersistent WKWebView restricted to the IPO HTTPS origin. It displays the public user code. The player verifies that code and approves the connection on IPO. The SDK polls the token endpoint independently. Closing the view cancels polling. Only one interactive flow may be active per process. The adapter is restricted to https://indieplayerone.com. A custom origin uses the browser.
+The Apple adapter uses a fresh nonpersistent WKWebView restricted to the IPO HTTPS origin. The player checks the game name and approves the connection on IPO. The SDK polls the token endpoint independently. Closing the view cancels polling. Only one interactive flow may be active per process. The adapter is restricted to https://indieplayerone.com. A custom origin uses the browser.
 
-New players enter the six-character email code (`XXX-XXX`, uppercase letters and digits excluding `O` and `0`) on the hosted IPO form in the same game session. It expires after five minutes. Resending invalidates the previous code. Existing players sign in with their password. Email verification automatically continues to game approval, where the player compares the separate device code. Never collect either credentials or the email code in Godot. If the device session expires, restart in the game. Deploy the hosted pages and API together before distributing registration support. Older servers can still use their original device confirmation page for sign-in.
+New players enter the six-character email code (`XXX-XXX`, uppercase letters and digits excluding `O` and `0`) on the hosted IPO form in the same game session. It expires after five minutes. Resending invalidates the previous code. Existing players sign in with their password. Email verification automatically continues to game approval, where the player checks the game name. Never collect either credentials or the email code in Godot. If the device session expires, restart in the game. Deploy the hosted pages and API together before distributing registration support. Older servers can still use their original device confirmation page for sign-in.
 
 ## Connect the account menu
 
@@ -57,7 +57,7 @@ func _ready() -> void:
     ipo.dismissed.connect(_cancel_ipo)
     %Cancel.pressed.connect(_cancel_ipo)
     %Browser.pressed.connect(func(): OS.shell_open(verification_url))
-    ipo.challenge.connect(_show_code)
+    ipo.challenge.connect(_show_sign_in)
     ipo.authenticated.connect(_signed_in)
     ipo.failed.connect(_failed)
 
@@ -69,12 +69,10 @@ func _start_ipo(register := false) -> void:
     var prod := OS.has_feature("ipo_prod") and not OS.is_debug_build() and not OS.has_feature("editor")
     ipo.login(PROD if prod else DEV, ORIGIN)
 
-func _show_code(url: String, code: String) -> void:
+func _show_sign_in(url: String, code: String) -> void:
     if ipo.open_in_app(registering):
-        %Status.text = tr("Comparison code: %s") % code
         return
     verification_url = ORIGIN + "/player/register#ipo-device=" + code.uri_encode() if registering else url
-    %Status.text = tr("Compare this code in the browser: %s") % code
     %Browser.show()
 
 func _cancel_ipo() -> void:
@@ -95,8 +93,7 @@ func _signed_in(player_id: String, access_token: String, expires_in: int) -> voi
     # Call the existing session service here. See server verification below.
 ```
 
-Open the browser fallback on a user click, especially in web exports. Keep the
-comparison code visible until the player approves. Test returning from the
+Open the browser fallback on a user click, especially in web exports. Test returning from the
 browser on real web and iOS targets. The SDK polls automatically and handles
 slow_down, expiration and cancellation. Call _cancel_ipo() when hiding the
 dialog. Store the successful session in the session service so it outlives
@@ -146,8 +143,8 @@ It does not refresh tokens automatically or request access to cloud saves.
 
 ## Test the integration
 
-1. Start a draft game with the Dev client ID. Compare the code in the browser
-   with the one in the game and approve with a player account. Sign in again
+1. Start a draft game with the Dev client ID. Check the game name and
+   approve with a player account. Sign in again
    and check that the player ID is stable. A new game's live player count
    should remain zero. Anyone with the Dev ID can test the draft.
 2. Cancel, deny access, disconnect the network and retry. A late response
@@ -197,3 +194,50 @@ Use stable keys and scalar values such as `{"level":12,"coins":420}`.
 Do not send personal text, credentials or full saves. Configure detected
 fields in the dashboard. Enable history for trends and gains. Without it,
 only the latest value is kept as new snapshots arrive.
+
+### Anonymous statistics for guests
+
+Ask for analytics consent before collecting guest activity. Generate a random
+ID once with `create_anonymous_id()` and store it locally per installation and
+client ID. Never derive it from a device fingerprint or an account. Send
+`POST /api/v1/stats/anonymous` as JSON without cookies or authorization.
+Use your actual client ID and generated ID in place of the placeholders.
+
+```json
+{
+  "clientId": "<Dev or Prod client ID>",
+  "anonymousId": "<64 lowercase hexadecimal characters>",
+  "stats": { "game_version": "1.2", "level": 3, "active_seconds": 120 }
+}
+```
+
+Use the same snapshot limits and retry policy as signed-in statistics.
+Send an initial snapshot after progress loads. Keep the guest ID private.
+Explain that signing in moves guest history into the player's account and
+makes it visible like other signed-in statistics. With consent, pause guest
+uploads, finish any in-flight request and pass the saved ID to the SDK:
+
+`login(client_id, origin, true, anonymous_id)`
+
+The SDK calls `POST /api/v1/stats/merge` with the player's access token
+and JSON `{ "anonymousId": "<saved guest ID>" }` before reporting success.
+The token determines the game, environment and destination account. A retry
+cannot duplicate or transfer history. After success, delete the local guest
+ID and queued guest uploads. Send the current signed-in snapshot. Never
+reuse a consumed ID (guest uploads return HTTP 409). After logout, generate
+a fresh ID for a new consenting guest. On a network failure retry only with
+the same account. On consent withdrawal stop guest uploads and clear the ID.
+Never switch to guest uploads because a token expired.
+
+### Games with multiple local profiles
+
+Keep a separate random guest ID for each local profile and client ID. If the
+account must match a local profile binding, defer the merge. Call
+`login(client_id, origin, true)` without the guest ID. In the authenticated
+callback, capture the access and refresh tokens in memory before awaiting
+anything. Check consent, the selected profile, the authenticated player and
+the environment against the binding. Block conflicts. Before starting stats
+sync, call `await sdk.merge_guest(anonymous_id, access_token, origin)` on a
+persistent SDK node. Only clear the saved ID after `result.get("ok", false)`
+and a second check that the same profile and account are still active.
+Use just one merge path. Never send local profile IDs to IPO.
