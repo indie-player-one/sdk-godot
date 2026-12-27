@@ -7,6 +7,7 @@ signal failed(reason: String)
 signal dismissed
 
 const APPLE_LIBRARY := "res://addons/ipo/apple/macos/ipo.gdextension"
+var refresh_token := ""
 var username := ""
 var display_name := ""
 var _attempt := 0
@@ -44,6 +45,7 @@ func open_in_app(register := false) -> bool:
 	return true
 
 func cancel() -> void:
+	refresh_token = ""
 	_attempt += 1
 	_close_view()
 
@@ -51,7 +53,7 @@ func _finish_error(reason: String) -> void:
 	_close_view()
 	failed.emit(reason)
 
-func login(client_id: String, origin := "https://indieplayerone.com") -> void:
+func login(client_id: String, origin := "https://indieplayerone.com", stats := false) -> void:
 	cancel()
 	username = ""
 	display_name = ""
@@ -60,7 +62,7 @@ func login(client_id: String, origin := "https://indieplayerone.com") -> void:
 		_finish_error("invalid_configuration")
 		return
 	var base := origin + "/oidc/"
-	var device := await _request(base + "device/auth", {"client_id": client_id, "scope": "openid"})
+	var device := await _request(base + "device/auth", {"client_id": client_id, "scope": "openid stats:write offline_access" if stats else "openid"})
 	if attempt != _attempt:
 		return
 	var url := str(device.get("verification_uri_complete", ""))
@@ -108,8 +110,23 @@ func login(client_id: String, origin := "https://indieplayerone.com") -> void:
 		_close_view()
 		username = me.get("username", "")
 		display_name = me.get("displayName", "")
+		refresh_token = str(token.get("refresh_token", ""))
 		authenticated.emit(me.sub, token.access_token, int(token.get("expires_in", 0)))
+		refresh_token = ""
 		return
+
+## Consume a rotating credential only at the original trusted issuer.
+func refresh(client_id: String, credential: String, origin := "https://indieplayerone.com") -> Dictionary:
+	if credential.is_empty() or client_id.is_empty() or not (origin.begins_with("https://") or origin.begins_with("http://localhost:") or origin.begins_with("http://127.0.0.1:")):
+		return {"error": "invalid_configuration"}
+	var result := await _request(origin + "/oidc/token", {
+		"client_id": client_id, "grant_type": "refresh_token", "refresh_token": credential
+	})
+	if result.has("error"):
+		return {"error": result.error}
+	if not result.get("access_token") is String or not result.get("refresh_token") is String or int(result.get("expires_in", 0)) <= 0:
+		return {"error": "invalid_response"}
+	return result
 
 func _request(url: String, fields: Dictionary, bearer := "") -> Dictionary:
 	var http := HTTPRequest.new()
