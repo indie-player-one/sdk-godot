@@ -6,7 +6,7 @@ signal failed(reason: String)
 
 signal dismissed
 
-const SDK_VERSION := "0.6.0"
+const SDK_VERSION := "0.7.0"
 const APPLE_LIBRARY := "res://addons/ipo/apple/macos/ipo.gdextension"
 var refresh_token := ""
 var username := ""
@@ -14,18 +14,27 @@ var display_name := ""
 var _attempt := 0
 var _code := ""
 var _view := ""
+var _android: Object
 var _hosted_forms := false
 
 func _exit_tree() -> void:
 	cancel()
 
 func _process(_delta: float) -> void:
-	if not _view.is_empty() and OS.get_environment("IPO_VIEW_REQUEST") != _view:
+	if _view_dismissed():
 		cancel()
 		dismissed.emit()
 
+func _view_dismissed() -> bool:
+	if _android != null:
+		return not _android.loginActive()
+	return not _view.is_empty() and OS.get_environment("IPO_VIEW_REQUEST") != _view
+
 func _close_view() -> void:
-	if not _view.is_empty() and OS.get_environment("IPO_VIEW_REQUEST") == _view:
+	if _android != null:
+		_android.endLogin()
+		_android = null
+	elif not _view.is_empty() and OS.get_environment("IPO_VIEW_REQUEST") == _view:
 		OS.unset_environment("IPO_VIEW_REQUEST")
 	_view = ""
 	_code = ""
@@ -34,12 +43,21 @@ func _close_view() -> void:
 func open_in_app(register := false) -> bool:
 	if _code.is_empty() or not _view.is_empty() or DisplayServer.get_name() == "headless":
 		return false
+	var mode := "register" if register else ("login" if _hosted_forms else "device")
+	if OS.get_name() == "Android" and Engine.has_singleton("AndroidRuntime"):
+		var adapter = JavaClassWrapper.wrap("com.indieplayerone.IpoLogin")
+		var request := mode + ":" + _code
+		if adapter == null or not adapter.beginLogin(Engine.get_singleton("AndroidRuntime").getActivity(), request):
+			return false
+		_android = adapter
+		_view = request
+		set_process(true)
+		return true
 	if OS.get_name() == "macOS" and not GDExtensionManager.is_extension_loaded(APPLE_LIBRARY):
 		if not FileAccess.file_exists(APPLE_LIBRARY) or GDExtensionManager.load_extension(APPLE_LIBRARY) != GDExtensionManager.LOAD_STATUS_OK:
 			return false
 	if not OS.get_name() in ["macOS", "iOS"] or OS.get_environment("IPO_VIEW_AVAILABLE") != "1":
 		return false
-	var mode := "register" if register else ("login" if _hosted_forms else "device")
 	_view = mode + ":" + _code
 	OS.set_environment("IPO_VIEW_REQUEST", _view)
 	set_process(true)
@@ -110,7 +128,7 @@ func login(client_id: String, origin := "https://indieplayerone.com", stats := f
 		if not me.has("sub"):
 			_finish_error(me.get("error", "invalid_response"))
 			return
-		if not _view.is_empty() and OS.get_environment("IPO_VIEW_REQUEST") != _view:
+		if _view_dismissed():
 			cancel()
 			dismissed.emit()
 			return

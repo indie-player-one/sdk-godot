@@ -5,7 +5,7 @@ Dev client ID for testing. Keep both as strings to preserve leading zeroes.
 If you previously configured UUID client IDs, copy the new values from the
 dashboard and update your server's client ID checks as well.
 
-Show the IPO-hosted player forms inside your Apple game using the device
+Show the IPO-hosted player forms inside your Android, macOS or iOS game with the optional native adapter using the device
 authorization flow. Other targets use a browser opened by the player. No redirect URL, local HTTP server or game server key is required.
 Download [ipo_login.gd](https://github.com/indie-player-one/sdk-godot/blob/main/ipo_login.gd) using GitHub’s Download raw file button. Copy it to
 res://addons/ipo/ipo_login.gd and check that it starts with "extends Node".
@@ -18,6 +18,18 @@ button through session management, profiles and saves to protected server
 calls. Reuse the account menu and translation system. Preserve guest access,
 sign-out, existing providers and local saves. Keep public configuration
 separate from the short-lived player session.
+
+## Install the optional in-game Android view
+
+For a standard single-DEX Godot 4.8 Android APK template, download the [Android adapter](https://github.com/indie-player-one/sdk-godot/blob/main/android/IpoLogin.java) and [build script](https://github.com/indie-player-one/sdk-godot/blob/main/android/build-template.sh) into the same directory. With JDK 17, Android SDK platform 36, Build Tools 36.0.0, zip and unzip installed, set JAVA_HOME and ANDROID_HOME and run:
+
+```sh
+sh android/build-template.sh android_release.apk ipo_release.apk
+```
+
+Select the generated template under Custom Template → Release, enable INTERNET and export and sign the game normally. Repeat with the debug template for device testing. For a Gradle build, include the Java file in the app source set and keep its public class and methods from shrinking or renaming. The class must be packaged in the app. Updating only GDScript or the website cannot add it to an installed APK.
+
+Call `open_in_app(registering)` in the challenge handler below. Android uses a full-screen system WebView restricted to the IPO origin. Back or × cancels the flow. The adapter clears the IPO player cookie before and after the flow in the app's shared WebView cookie store. Test sign-in, registration, cancellation, retry and returning from the mail app on a device with Android System WebView enabled.
 
 ## Install the optional in-game Apple view
 
@@ -196,7 +208,7 @@ at least 60 seconds between attempts. The API rejects uploads less than
 30 seconds apart with HTTP 429. Honor Retry-After and back off on temporary
 failures. Never block local saves or replay another player's pending data.
 
-Use stable keys and scalar values such as `{"game_version":"1.2.0","sdk_version":"0.6.0","level":12,"coins":420}`.
+Use stable keys and scalar values such as `{"game_version":"1.2.0","sdk_version":"0.7.0","level":12,"coins":420}`.
 Do not send personal text, credentials or full saves. Configure detected
 fields in the dashboard. Enable history for trends and gains. Without it,
 only the latest value is kept as new snapshots arrive.
@@ -255,7 +267,7 @@ Use your actual client ID and generated ID in place of the placeholders.
 {
   "clientId": "<Dev or Prod client ID>",
   "anonymousId": "<64 lowercase hexadecimal characters>",
-  "stats": { "game_version": "1.2.0", "sdk_version": "0.6.0", "level": 3, "active_seconds": 120 }
+  "stats": { "game_version": "1.2.0", "sdk_version": "0.7.0", "level": 3, "active_seconds": 120 }
 }
 ```
 
