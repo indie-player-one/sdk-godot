@@ -6,6 +6,7 @@ signal failed(reason: String)
 
 signal dismissed
 
+const SDK_VERSION := "0.6.0"
 const APPLE_LIBRARY := "res://addons/ipo/apple/macos/ipo.gdextension"
 var refresh_token := ""
 var username := ""
@@ -53,7 +54,7 @@ func _finish_error(reason: String) -> void:
 	_close_view()
 	failed.emit(reason)
 
-func login(client_id: String, origin := "https://indieplayerone.com", stats := false, anonymous_id := "") -> void:
+func login(client_id: String, origin := "https://indieplayerone.com", stats := false, anonymous_id := "", social := false) -> void:
 	cancel()
 	username = ""
 	display_name = ""
@@ -65,7 +66,10 @@ func login(client_id: String, origin := "https://indieplayerone.com", stats := f
 		_finish_error("invalid_configuration")
 		return
 	var base := origin + "/oidc/"
-	var device := await _request(base + "device/auth", {"client_id": client_id, "scope": "openid stats:write offline_access" if stats else "openid"})
+	var scope := "openid stats:write offline_access" if stats else "openid"
+	if social:
+		scope += " friends:manage"
+	var device := await _request(base + "device/auth", {"client_id": client_id, "scope": scope})
 	if attempt != _attempt:
 		return
 	var url := str(device.get("verification_uri_complete", ""))
@@ -213,6 +217,23 @@ func _http_request(url: String, fields: Dictionary, bearer: String, board: bool)
 		return {"error": "http_error"}
 	return json.data
 
+## Stamp a new stats snapshot once, before comparing or queuing it.
+static func with_game_version(snapshot: Dictionary, game_version: String = ProjectSettings.get_setting("application/config/version", "")) -> Dictionary:
+	var result := snapshot.duplicate()
+	result["sdk_version"] = SDK_VERSION
+	var pattern := RegEx.create_from_string("^[A-Za-z0-9][A-Za-z0-9_.:+-]{0,63}\\z")
+	if pattern.search(game_version) != null:
+		result["game_version"] = game_version
+	else:
+		result.erase("game_version")
+	return result
+
 ## Generate once per consenting guest installation and client ID.
 static func create_anonymous_id() -> String:
 	return Crypto.new().generate_random_bytes(32).hex_encode()
+
+## Requires friends:manage. Send only actions explicitly chosen by the player.
+func social_action(access_token: String, fields: Dictionary, origin := "https://indieplayerone.com") -> Dictionary:
+	if access_token.is_empty() or not fields.has("action") or not origin.begins_with("https://"):
+		return {"error": "invalid_configuration"}
+	return await _request(origin + "/api/v1/social", fields, access_token)
