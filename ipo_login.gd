@@ -6,7 +6,7 @@ signal failed(reason: String)
 
 signal dismissed
 
-const SDK_VERSION := "0.7.0"
+const SDK_VERSION := "0.8.0"
 const APPLE_LIBRARY := "res://addons/ipo/apple/macos/ipo.gdextension"
 var refresh_token := ""
 var username := ""
@@ -255,3 +255,115 @@ func social_action(access_token: String, fields: Dictionary, origin := "https://
 	if access_token.is_empty() or not fields.has("action") or not origin.begins_with("https://"):
 		return {"error": "invalid_configuration"}
 	return await _request(origin + "/api/v1/social", fields, access_token)
+
+enum { AUTOMATIC, EVENTS_ONLY, MANUAL }
+
+## Create one child per account. The transport must use the current access token.
+func notifications(action: Callable, mode := AUTOMATIC, interval := 300.0) -> Notifications:
+	var feed := Notifications.new()
+	feed.action = action
+	feed.mode = mode
+	feed.interval = interval
+	add_child(feed)
+	return feed
+
+class Notifications extends Node:
+	signal received(item: Dictionary)
+	signal failed(reason: String)
+	signal updated(items: Array)
+	signal _finished(items: Array)
+	var action: Callable
+	var mode: int
+	var interval: float
+	var available := Callable()
+	var _seen := {}
+	var _busy := false
+	var _stopped := false
+	var _due := 0
+	var _active := true
+	var _popup: AcceptDialog
+	var _queue: Array = []
+
+	func _ready() -> void:
+		set_process(mode != MANUAL)
+
+	func _notification(what: int) -> void:
+		if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+			_active = false
+		elif what in [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN]:
+			_active = true
+			_due = 0
+
+	func _process(_delta: float) -> void:
+		if _active and not _busy and _due >= 0 and Time.get_ticks_msec() >= _due and _allowed():
+			fetch()
+
+	func _allowed() -> bool:
+		return not _stopped and action.is_valid() and (not available.is_valid() or available.call())
+
+	func fetch() -> Array:
+		if not _allowed(): return []
+		if _busy: return await _finished
+		_busy = true
+		var result: Dictionary = await action.call({"action":"list"})
+		_due = Time.get_ticks_msec() + int(interval * 1000) if interval > 0 else -1
+		var items: Array = []
+		if _allowed():
+			if result.get("notifications") is Array:
+				items = result.notifications
+				if mode != MANUAL:
+					_present(items)
+			else:
+				failed.emit(str(result.get("error", "invalid_response")))
+		_busy = false
+		_finished.emit(items)
+		return items
+
+	func _present(items: Array) -> void:
+		var unread := {}
+		for item in items:
+			if item.unread: unread[item.id] = item
+		for id in _seen.keys():
+			if not unread.has(id): _seen.erase(id)
+		for item in unread.values():
+			if _stopped or _seen.has(item.id): continue
+			_seen[item.id] = true
+			received.emit(item)
+		if _stopped: return
+		updated.emit(items)
+		if mode == AUTOMATIC:
+			_queue = unread.values()
+			_show_next()
+
+	func _show_next() -> void:
+		if is_instance_valid(_popup):
+			_popup.hide()
+			_popup.queue_free()
+		if _queue.is_empty() or _stopped: return
+		var item: Dictionary = _queue[0]
+		_popup = AcceptDialog.new()
+		_popup.title = "Indie Player One"
+		_popup.dialog_text = ("%s invited you to %s" % [item.nickname,item.name]
+			if item.kind == "invite" else "Friend request from %s" % item.nickname)
+		_popup.ok_button_text = "Mark as read"
+		_popup.confirmed.connect(mark_read.bind([item.id]))
+		_popup.canceled.connect(func():
+			_queue.pop_front()
+			_show_next())
+		add_child(_popup)
+		_popup.popup_centered()
+
+	func mark_read(ids: Array) -> bool:
+		if not _allowed() or ids.is_empty(): return false
+		var result: Dictionary = await action.call({"action":"read","ids":ids})
+		if _stopped: return false
+		if not result.get("notifications") is Array:
+			failed.emit(str(result.get("error", "invalid_response")))
+			return false
+		if mode != MANUAL: _present(result.notifications)
+		return true
+
+	func stop() -> void:
+		_stopped = true
+		set_process(false)
+		queue_free()
