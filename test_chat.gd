@@ -17,6 +17,9 @@ func _initialize() -> void:
 	for value in [-1, 6]:
 		assert((await sdk.send_snippet("token", "friend", value)).error == "invalid_snippet")
 	assert(sdk.calls == [{"action":"messages", "id":"friend"}, {"action":"send", "id":"friend", "text":0}])
+	for contact in ["@Player", "player@example.test"]:
+		await sdk.request_friend("token", " " + contact + " ")
+		assert(sdk.calls.back() == {"action":"request", "username":contact})
 	sdk.free()
 	print("PASS friend chat")
 	quit()

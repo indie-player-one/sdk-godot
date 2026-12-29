@@ -266,6 +266,10 @@ const CHAT_SNIPPETS := {
 static func chat_snippets(locale := TranslationServer.get_locale()) -> Array:
 	return CHAT_SNIPPETS.get(locale.left(2).to_lower(), CHAT_SNIPPETS.en)
 
+## Email requests may send an invitation. Call only on explicit submission.
+func request_friend(access_token: String, contact: String, origin := "https://indieplayerone.com") -> Dictionary:
+	return await social_action(access_token, {"action": "request", "username": contact.strip_edges()}, origin)
+
 func friend_messages(access_token: String, id: String, origin := "https://indieplayerone.com") -> Dictionary:
 	return await social_action(access_token, {"action": "messages", "id": id}, origin)
 
