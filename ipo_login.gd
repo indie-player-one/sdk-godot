@@ -6,7 +6,7 @@ signal failed(reason: String)
 
 signal dismissed
 
-const SDK_VERSION := "0.8.0"
+const SDK_VERSION := "0.9.0"
 const APPLE_LIBRARY := "res://addons/ipo/apple/macos/ipo.gdextension"
 var refresh_token := ""
 var username := ""
@@ -255,6 +255,24 @@ func social_action(access_token: String, fields: Dictionary, origin := "https://
 	if access_token.is_empty() or not fields.has("action") or not origin.begins_with("https://"):
 		return {"error": "invalid_configuration"}
 	return await _request(origin + "/api/v1/social", fields, access_token)
+
+# Snippet IDs are stable across languages and releases.
+const CHAT_SNIPPETS := {
+	"en": ["Ready!", "Later", "Let’s go!", "Want to play co-op?", "In 5 minutes!", "Well played!"],
+	"de": ["Bin bereit!", "Später", "Los geht’s!", "Lust auf Koop?", "In 5 Minuten!", "Gut gespielt!"],
+	"es": ["¡Listo!", "Más tarde", "¡Vamos!", "¿Jugamos en equipo?", "¡En 5 minutos!", "¡Bien jugado!"],
+}
+
+static func chat_snippets(locale := TranslationServer.get_locale()) -> Array:
+	return CHAT_SNIPPETS.get(locale.left(2).to_lower(), CHAT_SNIPPETS.en)
+
+func friend_messages(access_token: String, id: String, origin := "https://indieplayerone.com") -> Dictionary:
+	return await social_action(access_token, {"action": "messages", "id": id}, origin)
+
+func send_snippet(access_token: String, id: String, text: int, origin := "https://indieplayerone.com") -> Dictionary:
+	if text < 0 or text >= CHAT_SNIPPETS.en.size():
+		return {"error": "invalid_snippet"}
+	return await social_action(access_token, {"action": "send", "id": id, "text": text}, origin)
 
 enum { AUTOMATIC, EVENTS_ONLY, MANUAL }
 
