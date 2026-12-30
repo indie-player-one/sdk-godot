@@ -407,3 +407,52 @@ Verify `X-IPO-Signature` as lowercase hex HMAC-SHA256 of the raw request body us
 ```json
 {"type":"game.invited","id":"invitation-uuid","game":"a1b2c3d4","sub":"connection-uuid","timestamp":1798761600}
 ```
+
+## Free in-game feedback (Godot 4.8)
+
+Copy [ipo_feedback.gd](https://github.com/indie-player-one/sdk-godot/blob/main/ipo_feedback.gd)
+next to [ipo_login.gd](https://github.com/indie-player-one/sdk-godot/blob/main/ipo_login.gd).
+Add the overlay once from the persistent node that owns your IPO login.
+Supply a callable returning the current profile's valid IPO access token or
+an empty string for guests, expired sessions, profile conflicts and logout.
+
+```gdscript
+func _ready() -> void:
+    var feedback := preload("res://addons/ipo/ipo_feedback.gd").new(current_access_token)
+    feedback.player_id = current_ipo_player_id
+    feedback.bottom_margin = 24
+    add_child(feedback)
+```
+
+Set `feedback.game_version` before adding the node if the build uses a custom
+version source. Otherwise the overlay reads `application/config/version` and
+falls back to `development`. Reserve the lower right corner and canvas layer
+120. The landscape overlay runs while paused and does not pause multiplayer.
+Players can collapse the button with the chevron and expand it by pressing
+the speech bubble. Hold the button or the compact bubble for 420 ms, then
+drag with the mouse or a finger. Position and collapsed state persist across
+scenes for the lifetime of the overlay. Set `feedback.collapsed = true` to start compact. You can update
+`feedback.bottom_margin` during play to leave room for combat controls.
+For temporary gameplay profiles, keep the token bound to the local player
+who started the round and clear it on sign-out or account changes.
+Localize its German source strings with Godot translations.
+
+In the publisher portal, unlock the free Feedback module in Marketplace.
+Enable it for the game or select All games. Open Feedback and choose Dev
+or Prod. Disabling the module hides reports and inbox replies without
+deleting them. The API rejects new submissions immediately.
+Assign the connected player a `beta`, `beta_access` or `feedback_enabled` tag.
+Remove those tags to disable feedback. Supply `current_ipo_player_id` as a
+callable returning the stable game-scoped IPO player ID. The overlay calls
+`GET /api/v1/feedback` once per player per launch when a valid token first
+becomes available. Token renewal and scene changes reuse the result. A failed
+lookup keeps the button hidden until restart. Token-only integrations without
+a player ID check again when the token changes to isolate accounts. The response
+contains the game-scoped player ID, tags and both boolean flags. Treat tags as
+player-visible. The server checks authorization again on submission.
+
+Players can draw on the screenshot, reset marks or omit the image. Only
+pressing Send uploads the description, optional flattened JPEG (longest edge
+up to 1600 px), game version, OS name, Godot version and viewport resolution.
+The optional reply checkbox allows the publisher to send follow-up questions
+to the IPO inbox for this report. No email or push is sent.
