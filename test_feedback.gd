@@ -68,6 +68,18 @@ func run() -> void:
 	assert(overlay.requested == 4)
 	var mouse := InputEventMouseButton.new()
 	mouse.button_index = MOUSE_BUTTON_LEFT
+	var touch := InputEventScreenTouch.new()
+	for event in [mouse, touch]:
+		event.position = overlay._fold.get_global_rect().get_center()
+		event.pressed = true
+		root.push_input(event, true)
+		overlay._held_since -= 500
+		overlay._process(0)
+		event.position += Vector2(2, 1)
+		event.pressed = false
+		root.push_input(event, true)
+		assert(overlay.collapsed == (event == mouse))
+		assert(overlay._fold.visible and overlay._button.visible != overlay.collapsed)
 	mouse.position = overlay._button.get_global_rect().get_center()
 	mouse.pressed = true
 	overlay._input(mouse)
@@ -77,8 +89,12 @@ func run() -> void:
 	overlay._input(mouse)
 	assert(overlay._button.position.x >= 0 and overlay._button.position.y >= 0)
 	assert(overlay._button.visible and not overlay._form)
-	overlay.collapsed = true
-	var touch := InputEventScreenTouch.new()
+	mouse.position = overlay._fold.get_global_rect().get_center()
+	mouse.pressed = true
+	root.push_input(mouse, true)
+	mouse.pressed = false
+	root.push_input(mouse, true)
+	assert(overlay.collapsed and not overlay._button.visible)
 	touch.position = overlay._fold.get_global_rect().get_center()
 	touch.pressed = true
 	overlay._input(touch)

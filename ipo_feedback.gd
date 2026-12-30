@@ -11,9 +11,11 @@ var collapsed := false:
 		collapsed = value
 		if is_node_ready(): _update_fold()
 const HOLD_MS := 420
+const DRAG_DISTANCE := 8.0
 var _held: Button
 var _pointer := -1
 var _held_since := 0
+var _press_position := Vector2.ZERO
 var _grab_offset := Vector2.ZERO
 var _placement := Vector2(-1, -1)
 var _dragging := false
@@ -140,6 +142,7 @@ func _input(event: InputEvent) -> void:
 				_held = target
 				_held_since = Time.get_ticks_msec()
 				_pointer = pointer
+				_press_position = point
 				_grab_offset = _fold.position + _fold.size - point
 				break
 	if not _held: return
@@ -152,8 +155,9 @@ func _input(event: InputEvent) -> void:
 	if canceled:
 		_cancel_hold()
 		return
-	if Time.get_ticks_msec() - _held_since >= HOLD_MS:
-		_dragging = true
+	if not _dragging and Time.get_ticks_msec() - _held_since >= HOLD_MS:
+		_dragging = point.distance_to(_press_position) >= DRAG_DISTANCE
+	if _dragging:
 		_place(point + _grab_offset)
 		_placement = (_fold.position + _fold.size) / get_viewport().get_visible_rect().size
 	if up:
@@ -237,8 +241,7 @@ func _process(_delta: float) -> void:
 		if height != _keyboard:
 			_keyboard = height
 			_layout_form()
-	if _held and not _dragging and Time.get_ticks_msec() - _held_since >= HOLD_MS:
-		_dragging = true
+	if _held and Time.get_ticks_msec() - _held_since >= HOLD_MS:
 		_held.modulate = Color("dfc8ff")
 	_sync_session()
 
