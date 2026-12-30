@@ -3,8 +3,14 @@ extends SceneTree
 class Overlay extends "ipo_feedback.gd":
 	var flags := {}
 	var requested := 0
+	var submitted := {}
+	var submit_result := {"id": "test"}
 
 	func _request(_payload := {}) -> Dictionary:
+		if not _payload.is_empty():
+			submitted = _payload
+			await get_tree().process_frame
+			return submit_result
 		requested += 1
 		var response := flags
 		await get_tree().process_frame
@@ -30,17 +36,20 @@ func run() -> void:
 	assert(not overlay._button.visible and not overlay._fold.visible)
 	assert(overlay.requested == 1)
 	token = "renewed"
-	overlay.flags = {"tags": ["beta"]}
+	overlay.flags = {"feedback_enabled": true}
 	overlay._process(120)
 	await process_frame
 	assert(not overlay._fold.visible and overlay.requested == 1)
-	for flags in [{"tags": ["beta"]}, {"feedback_enabled": true}, {"beta_access": true}]:
+	for flags in [{"tags": ["beta"]}, {"beta_access": true}, {"feedback_enabled": true}]:
 		player = str(flags.keys()[0])
 		token = "access-" + player
 		overlay.flags = flags
 		var previous := overlay.requested
 		overlay._process(0)
 		await process_frame
+		if not flags.get("feedback_enabled", false):
+			assert(not overlay._button.visible and not overlay._fold.visible)
+			continue
 		assert(overlay._button.visible and overlay._fold.visible)
 		overlay._fold.pressed.emit()
 		overlay.flags = {}
@@ -81,8 +90,46 @@ func run() -> void:
 	var placed := overlay._fold.position
 	overlay.bottom_margin = 200
 	assert(overlay._fold.position.is_equal_approx(placed))
+	if DisplayServer.get_name() != "headless":
+		await overlay._open()
+		overlay._description.text = "Draft"
+		var screenshot := overlay._marked
+		overlay._set_typing(true)
+		overlay._keyboard = roundi(DisplayServer.window_get_size().y * 0.57)
+		overlay._layout_form()
+		for frame in 5: await process_frame
+		var keyboard_top := root.get_visible_rect().size.y * 0.43
+		assert(overlay._done.visible and not overlay._preview.visible)
+		assert(overlay._description.get_global_rect().end.y <= keyboard_top + 1)
+		overlay._done.pressed.emit()
+		assert(not overlay._typing and overlay._preview.visible)
+		assert(overlay._description.text == "Draft" and overlay._marked == screenshot)
+		overlay._set_typing(true)
+		overlay._done.get_parent().get_child(1).pressed.emit()
+		assert(overlay._form == null and overlay._fold.visible)
+		await overlay._open()
+		assert(overlay._reply_hint is Label)
+		overlay._description.text = "Test"
+		overlay._attach.button_pressed = false
+		await overlay._submit()
+		assert(overlay.submitted.notify and not overlay.submitted.has("screenshot"))
+		assert(overlay._form == null and overlay._fold.visible and not overlay._sending)
+		await overlay._open()
+		overlay._description.text = "Retry"
+		overlay._marked.set_pixel(0, 0, Color.RED)
+		overlay.submit_result = {}
+		await overlay._submit()
+		assert(overlay._form.visible and overlay._description.editable and not overlay._send.disabled)
+		assert(overlay._description.text == "Retry" and overlay._marked.get_pixel(0, 0).r > 0.99)
+		assert(overlay._attach.button_pressed and overlay.submitted.has("screenshot"))
+		overlay.submit_result = {"id": "retry"}
+		overlay._send.pressed.emit()
+		assert(overlay._sending and overlay._form.visible)
+		await process_frame
+		await process_frame
+		assert(overlay._form == null and overlay._fold.visible)
 	player = "pending"
-	overlay.flags = {"tags": ["beta"]}
+	overlay.flags = {"feedback_enabled": true}
 	token = "first-account"
 	overlay._process(0)
 	token = ""

@@ -441,18 +441,23 @@ In the publisher portal, unlock the free Feedback module in Marketplace.
 Enable it for the game or select All games. Open Feedback and choose Dev
 or Prod. Disabling the module hides reports and inbox replies without
 deleting them. The API rejects new submissions immediately.
-Assign the connected player a `beta`, `beta_access` or `feedback_enabled` tag.
-Remove those tags to disable feedback. Supply `current_ipo_player_id` as a
+Open Invite, select Add player and search for the connected player by name.
+Remove the player from the list to revoke feedback access.
+Supply `current_ipo_player_id` as a
 callable returning the stable game-scoped IPO player ID. The overlay calls
 `GET /api/v1/feedback` once per player per launch when a valid token first
 becomes available. Token renewal and scene changes reuse the result. A failed
 lookup keeps the button hidden until restart. Token-only integrations without
 a player ID check again when the token changes to isolate accounts. The response
-contains the game-scoped player ID, tags and both boolean flags. Treat tags as
-player-visible. The server checks authorization again on submission.
+contains the game-scoped player ID and the `feedback_enabled` flag. The server
+checks authorization again on submission.
 
-Players can draw on the screenshot, reset marks or omit the image. Only
+On mobile, tapping the description expands the editor above the keyboard.
+Done returns to the preview and preserves the text and annotations. Close
+dismisses the overlay. Players can reset marks or omit the image. Only
 pressing Send uploads the description, optional flattened JPEG (longest edge
 up to 1600 px), game version, OS name, Godot version and viewport resolution.
-The optional reply checkbox allows the publisher to send follow-up questions
-to the IPO inbox for this report. No email or push is sent.
+The overlay closes after a successful submission. If sending fails, the text
+and annotations remain available for retry.
+New reports include `notify: true`. Players receive replies and follow-up
+questions in their IPO inbox. No email or push is sent.

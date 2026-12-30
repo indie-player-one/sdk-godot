@@ -35,12 +35,17 @@ var _original: Image
 var _marked: Image
 var _last := Vector2(-1, -1)
 var _description: TextEdit
-var _notify: CheckBox
+var _reply_hint: Label
 var _status: Label
 var _reset: Button
 var _send: Button
 var _attach: CheckBox
 var _sending := false
+var _panel: VBoxContainer
+var _preview: VBoxContainer
+var _done: Button
+var _typing := false
+var _keyboard := 0
 
 func _init(session: Callable, origin := "https://indieplayerone.com") -> void:
 	_session = session
@@ -97,6 +102,14 @@ func _notification(what: int) -> void:
 		_cancel_hold()
 
 func _input(event: InputEvent) -> void:
+	if is_instance_valid(_form):
+		if event.is_action_pressed("ui_cancel"):
+			get_viewport().set_input_as_handled()
+			if _typing or _description.has_focus():
+				_finish_typing()
+			else:
+				_close()
+		return
 	if not _fold.visible: return
 	var pointer := -1
 	var point: Vector2
@@ -219,6 +232,11 @@ func _draw_message_icon(control: Button) -> void:
 		control.draw_circle(Vector2(x, -1), 1.8, INK, true, -1, true)
 
 func _process(_delta: float) -> void:
+	if _typing and is_instance_valid(_form):
+		var height := maxi(0, DisplayServer.virtual_keyboard_get_height())
+		if height != _keyboard:
+			_keyboard = height
+			_layout_form()
 	if _held and not _dragging and Time.get_ticks_msec() - _held_since >= HOLD_MS:
 		_dragging = true
 		_held.modulate = Color("dfc8ff")
@@ -247,7 +265,7 @@ func _sync_session() -> void:
 
 func _check_access(player: String) -> void:
 	var profile := await _request()
-	var enabled: bool = profile.get("beta_access") == true or profile.get("feedback_enabled") == true or "beta" in profile.get("tags", [])
+	var enabled: bool = profile.get("feedback_enabled") == true
 	if not _permissions.has(player): return
 	_permissions[player] = enabled
 	_sync_session()
@@ -273,6 +291,7 @@ func _request(payload := {}) -> Dictionary:
 
 func _close() -> void:
 	if is_instance_valid(_form):
+		_finish_typing()
 		_form.hide()
 		_form.queue_free()
 		_form = null
@@ -284,10 +303,61 @@ func _close() -> void:
 func _action(parent: Control, title: String, callback: Callable) -> Button:
 	var button := Button.new()
 	button.text = title
-	button.custom_minimum_size.y = 48
+	button.custom_minimum_size = Vector2(114, 52)
+	button.focus_mode = Control.FOCUS_NONE if OS.has_feature("mobile") else Control.FOCUS_ALL
+	for state in ["normal", "hover", "pressed", "disabled"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color("443759") if state in ["hover", "pressed"] else Color("30283f")
+		style.set_corner_radius_all(10)
+		style.content_margin_left = 14
+		style.content_margin_right = 14
+		button.add_theme_stylebox_override(state, style)
 	button.pressed.connect(callback)
 	parent.add_child(button)
 	return button
+
+func _layout_form() -> void:
+	if not is_instance_valid(_form): return
+	var area := Rect2(Vector2.ZERO, _form.size)
+	var pixels := Vector2(DisplayServer.window_get_size())
+	if pixels.x <= 0 or pixels.y <= 0 or area.size.y <= 0: return
+	if OS.has_feature("mobile"):
+		var safe := Rect2(DisplayServer.get_display_safe_area())
+		if safe.has_area():
+			var ratio := area.size / pixels
+			area = area.intersection(Rect2(safe.position * ratio, safe.size * ratio))
+	var design_height := 460.0 if OS.has_feature("mobile") else 680.0
+	var factor := minf(area.size.y / design_height, area.size.x / 680.0)
+	if factor <= 0: return
+	if _typing:
+		# Reserve space immediately, even before iOS reports its keyboard height.
+		var top := _form.size.y * (1.0 - _keyboard / pixels.y) if _keyboard > 0 else _form.size.y * 0.41
+		area.size.y = clampf(top - area.position.y, 136.0 * factor, area.size.y)
+	_panel.scale = Vector2.ONE * factor
+	_panel.position = area.position + Vector2(12, 8) * factor
+	_panel.size = (area.size / factor - Vector2(24, 16)).floor()
+
+func _begin_typing() -> void:
+	if _sending or _typing: return
+	if not OS.has_feature("mobile") and not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD): return
+	_set_typing(true)
+
+func _set_typing(active: bool) -> void:
+	_typing = active
+	_keyboard = 0
+	_done.visible = active
+	_preview.visible = not active
+	_status.visible = not active
+	_reply_hint.visible = not active
+	_send.visible = not active
+	_layout_form()
+	_layout_form.call_deferred()
+
+func _finish_typing() -> void:
+	if _description.has_focus(): _description.release_focus()
+	if _typing or DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD):
+		DisplayServer.virtual_keyboard_hide()
+	_set_typing(false)
 
 func _open() -> void:
 	_show_launcher(false)
@@ -302,63 +372,97 @@ func _open() -> void:
 		var scale_factor := 1600.0 / maxi(_original.get_width(), _original.get_height())
 		if scale_factor < 1:
 			_original.resize(maxi(1, roundi(_original.get_width() * scale_factor)), maxi(1, roundi(_original.get_height() * scale_factor)))
+	_typing = false
+	_keyboard = 0
 	_form = ColorRect.new()
-	_form.color = Color("101825")
+	_form.color = Color("15111f")
 	var theme := Theme.new()
-	theme.default_font_size = 21 if get_viewport().get_visible_rect().size.x >= 1200 else 15
+	theme.default_font_size = 19
 	_form.theme = theme
 	add_child(_form)
 	_form.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_panel = VBoxContainer.new()
+	_panel.add_theme_constant_override("separation", 10)
+	_form.add_child(_panel)
+	_form.resized.connect(_layout_form)
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	_panel.add_child(header)
+	var title := Label.new()
+	title.text = tr("Feedback")
+	title.add_theme_font_size_override("font_size", 25)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	_action(header, tr("Schließen"), _close)
+	_done = _action(header, tr("Fertig"), _finish_typing)
+	_done.hide()
+	_send = _action(header, tr("Senden"), _submit)
+	for button in [_done, _send]:
+		for state in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+			var style := _button.get_theme_stylebox(state).duplicate() as StyleBoxFlat
+			style.content_margin_left = 16
+			style.content_margin_right = 16
+			button.add_theme_stylebox_override(state, style)
+		for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			button.add_theme_color_override(state, INK)
 	var layout := HBoxContainer.new()
-	_form.add_child(layout)
-	layout.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 20)
-	layout.add_theme_constant_override("separation", 20)
-	var left := VBoxContainer.new()
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	layout.add_child(left)
+	layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_theme_constant_override("separation", 16)
+	_panel.add_child(layout)
+	_preview = VBoxContainer.new()
+	_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layout.add_child(_preview)
 	_photo = TextureRect.new()
 	_photo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_photo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_photo.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_photo.mouse_filter = Control.MOUSE_FILTER_STOP
 	_photo.gui_input.connect(_draw_input)
-	left.add_child(_photo)
+	_preview.add_child(_photo)
 	var tools := HFlowContainer.new()
-	left.add_child(tools)
+	tools.add_theme_constant_override("h_separation", 12)
+	_preview.add_child(tools)
 	_attach = CheckBox.new()
 	_attach.text = tr("Screenshot mitsenden")
 	_attach.button_pressed = _original != null and not _original.is_empty()
 	_attach.disabled = not _attach.button_pressed
+	_attach.custom_minimum_size.y = 52
+	var toggle_bg := StyleBoxFlat.new()
+	toggle_bg.bg_color = Color("30283f")
+	toggle_bg.set_corner_radius_all(10)
+	toggle_bg.content_margin_left = 10
+	toggle_bg.content_margin_right = 10
+	_attach.add_theme_constant_override("h_separation", 16)
+	_attach.add_theme_stylebox_override("normal", toggle_bg)
 	tools.add_child(_attach)
 	_reset = _action(tools, tr("Markierungen löschen"), _reset_photo)
 	_reset.disabled = _attach.disabled
 	if _attach.button_pressed: _reset_photo()
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right.size_flags_stretch_ratio = 0.55
+	right.size_flags_stretch_ratio = 0.8
 	right.add_theme_constant_override("separation", 10)
 	layout.add_child(right)
-	var title := Label.new()
-	title.text = tr("Feedback")
-	title.add_theme_font_size_override("font_size", 28)
-	right.add_child(title)
 	_description = TextEdit.new()
 	_description.placeholder_text = tr("Fehler oder Vorschlag beschreiben …")
 	_description.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	_description.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_description.focus_entered.connect(_begin_typing)
+	_description.add_theme_font_size_override("font_size", 21)
 	right.add_child(_description)
-	_notify = CheckBox.new()
-	_notify.text = tr("Antworten im IPO-Posteingang erlauben")
-	right.add_child(_notify)
+	_reply_hint = Label.new()
+	_reply_hint.text = tr("Antworten findest du im IPO-Posteingang.")
+	_reply_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_reply_hint.add_theme_color_override("font_color", Color("d8c3ff"))
+	right.add_child(_reply_hint)
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.text = tr("Zeichne direkt im Bild. Mitgesendet werden Spielversion, System, Godot-Version und Auflösung.")
+	_status.add_theme_font_size_override("font_size", 16)
+	_status.add_theme_color_override("font_color", Color("c7bed7"))
 	right.add_child(_status)
-	var actions := HBoxContainer.new()
-	right.add_child(actions)
-	_action(actions, tr("Schließen"), _close)
-	_send = _action(actions, tr("Senden"), _submit)
-	_send.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_layout_form()
+	_layout_form.call_deferred()
 
 func _reset_photo() -> void:
 	_marked = _original.duplicate()
@@ -403,7 +507,7 @@ func _submit() -> void:
 		_status.text = tr("Bitte 1 bis 4000 Zeichen eingeben.")
 		return
 	var version := game_version if game_version != "" else str(ProjectSettings.get_setting("application/config/version", ""))
-	var payload := {"description": text, "notify": _notify.button_pressed,
+	var payload := {"description": text, "notify": true,
 		"technical": {"version": version if version != "" else "development", "os": OS.get_name(),
 		"godot": Engine.get_version_info().string, "resolution": "%dx%d" % [_resolution.x, _resolution.y]}}
 	if _attach.button_pressed:
@@ -414,17 +518,15 @@ func _submit() -> void:
 	_description.editable = false
 	_reset.disabled = true
 	_attach.disabled = true
-	_notify.disabled = true
 	_status.text = tr("Wird gesendet …")
 	var result := await _request(payload)
 	if not is_instance_valid(form) or form != _form: return
 	if result.has("id"):
-		_status.text = tr("Danke für dein Feedback!")
+		_close()
 	else:
 		_sending = false
 		_send.disabled = false
 		_description.editable = true
 		_attach.disabled = _marked == null
 		_reset.disabled = _attach.disabled
-		_notify.disabled = false
 		_status.text = tr("Senden fehlgeschlagen. Bitte erneut versuchen.")
