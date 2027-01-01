@@ -166,13 +166,18 @@ func refresh(client_id: String, credential: String, origin := "https://indieplay
 		return {"error": "invalid_response"}
 	return result
 
-## Tournament only. Requires the bound player’s IPO access token.
 func trophy_board(client_id: String, access_token: String, origin := "https://indieplayerone.com", include_guests := false) -> Dictionary:
+	return await leaderboard(client_id, "trophies", access_token, origin, include_guests)
+
+## Requires the current player’s IPO access token for this client.
+func leaderboard(client_id: String, metric: String, access_token: String, origin := "https://indieplayerone.com", include_guests := false) -> Dictionary:
+	if metric.length() > 100 or RegEx.create_from_string("^[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*\\z").search(metric) == null:
+		return {"error": "invalid_configuration"}
 	if client_id.length() != 8 or not client_id.is_valid_hex_number(false) or not (origin.begins_with("https://") or origin.begins_with("http://localhost:") or origin.begins_with("http://127.0.0.1:")):
 		return {"error": "invalid_configuration"}
 	if access_token.strip_edges().is_empty():
 		return {"error": "login_required"}
-	var url := origin + "/api/v1/player/" + client_id + "/leaderboards/trophies"
+	var url := origin + "/api/v1/player/" + client_id + "/leaderboards/" + metric
 	if include_guests:
 		url += "?includeGuests=true"
 	var board := await _http_request(url, {}, access_token, true)
@@ -190,10 +195,9 @@ func trophy_board(client_id: String, access_token: String, origin := "https://in
 static func _valid_entry(row: Variant) -> bool:
 	if not row is Dictionary or not row.get("name") is String or row.name.length() > 32:
 		return false
-	for key in ["rank", "score"]:
-		if typeof(row.get(key)) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(row[key]) or row[key] < 0 or row[key] > 9007199254740991 or row[key] != floor(row[key]):
-			return false
-	return row.rank >= 1
+	if typeof(row.get("score")) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(row.score):
+		return false
+	return typeof(row.get("rank")) in [TYPE_INT, TYPE_FLOAT] and is_finite(row.rank) and row.rank >= 1 and row.rank <= 9007199254740991 and row.rank == floor(row.rank)
 
 func _request(url: String, fields: Dictionary, bearer := "") -> Dictionary:
 	return await _http_request(url, fields, bearer, false)

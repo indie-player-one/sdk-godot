@@ -302,6 +302,16 @@ persistent SDK node. Only clear the saved ID after `result.get("ok", false)`
 and a second check that the same profile and account are still active.
 Use just one merge path. Never send local profile IDs to IPO.
 
+## Shared leaderboards
+
+Enable ranking and **Share leaderboard via API** for a numeric field. After sign-in,
+use the [SDK](https://github.com/indie-player-one/sdk-godot/blob/main/ipo_login.gd) with the exact field path,
+including dots for nested values. For example, call `await sdk.leaderboard(client_id, "total_stars", access_token)`.
+Use the player's `openid` access token for the selected environment. Never ship a game key.
+The dashboard controls sort order. Render `rows` in order, highlight `mine` and show
+`own` when present, even outside the top 100. Clear results on logout and account changes.
+Only linked scores count by default. The optional guest flag adds unmerged guest scores.
+
 ## Dust Punk Tournament trophy leaderboard
 
 Use the [Godot SDK](https://github.com/indie-player-one/sdk-godot/blob/main/ipo_login.gd)
